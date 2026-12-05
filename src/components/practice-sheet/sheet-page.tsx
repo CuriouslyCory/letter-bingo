@@ -36,6 +36,8 @@ export function SheetPage({ page }: { page: SheetPageLayout }) {
                   fontSize={e.size}
                   fill={e.fill}
                   textAnchor={e.anchor}
+                  textLength={e.textLength}
+                  lengthAdjust={e.textLength ? "spacingAndGlyphs" : undefined}
                   stroke={e.stroke}
                   strokeWidth={e.strokeWidth}
                   strokeDasharray={e.dash}

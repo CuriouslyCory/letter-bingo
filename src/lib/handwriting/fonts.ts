@@ -1,4 +1,4 @@
-import { isFontAvailable } from "./glyphs";
+import { cssString, isFontAvailable } from "./glyphs";
 
 /** Fonts shipped in /public/fonts (both SIL Open Font License). */
 export const BUILTIN_FONTS = {
@@ -43,7 +43,7 @@ export async function loadInstalledFont(name: string): Promise<string | null> {
   try {
     const face = new FontFace(
       family,
-      `local("${trimmed}"), local("${trimmed} Regular"), local("${ps}-Regular"), local("${ps}")`,
+      [trimmed, `${trimmed} Regular`, `${ps}-Regular`, ps].map((n) => `local(${cssString(n)})`).join(", "),
     );
     document.fonts.add(await face.load());
     return family;

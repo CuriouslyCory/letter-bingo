@@ -38,6 +38,11 @@ function context(canvas: HTMLCanvasElement) {
   return ctx;
 }
 
+/** Quote a font family name as a CSS string, so any characters in it are taken literally. */
+export function cssString(name: string): string {
+  return `"${name.replace(/["\\]/g, "\\$&").replace(/\n/g, "\\a ")}"`;
+}
+
 /** True if `name` resolves to a real font rather than the browser's fallback. */
 export function isFontAvailable(name: string): boolean {
   const ctx = context(document.createElement("canvas"));
@@ -45,7 +50,7 @@ export function isFontAvailable(name: string): boolean {
   for (const fallback of ["monospace", "serif", "sans-serif"]) {
     ctx.font = `72px ${fallback}`;
     const base = ctx.measureText(probe).width;
-    ctx.font = `72px "${name}", ${fallback}`;
+    ctx.font = `72px ${cssString(name)}, ${fallback}`;
     if (ctx.measureText(probe).width !== base) return true;
   }
   return false;
@@ -55,7 +60,7 @@ export function getFontMetrics(family: string): FontMetrics {
   const cached = metricCache.get(family);
   if (cached) return cached;
   const ctx = context(document.createElement("canvas"));
-  ctx.font = `${RASTER}px "${family}"`;
+  ctx.font = `${RASTER}px ${cssString(family)}`;
   const asc = (s: string) =>
     Math.max(...[...s].map((ch) => ctx.measureText(ch).actualBoundingBoxAscent));
   const desc = (s: string) =>
@@ -77,7 +82,7 @@ export function getGlyph(family: string, ch: string): Glyph {
 
   const canvas = document.createElement("canvas");
   let ctx = context(canvas);
-  ctx.font = `${RASTER}px "${family}"`;
+  ctx.font = `${RASTER}px ${cssString(family)}`;
   const m = ctx.measureText(ch);
   const glyph: Glyph = { advance: m.width / RASTER, paths: [], dots: [] };
   const L = Math.ceil(m.actualBoundingBoxLeft);
@@ -95,7 +100,7 @@ export function getGlyph(family: string, ch: string): Glyph {
   canvas.width = w;
   canvas.height = h;
   ctx = context(canvas); // resizing resets the context state
-  ctx.font = `${RASTER}px "${family}"`;
+  ctx.font = `${RASTER}px ${cssString(family)}`;
   ctx.fillStyle = "#000";
   ctx.fillText(ch, pad + L, pad + A);
 

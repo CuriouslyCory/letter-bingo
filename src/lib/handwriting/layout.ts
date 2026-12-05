@@ -1,4 +1,4 @@
-import { getFontMetrics, getGlyph, type Glyph } from "./glyphs";
+import { cssString, getFontMetrics, getGlyph, type Glyph } from "./glyphs";
 import { type SheetSettings, type TraceStyle, type ModelStyle } from "./settings";
 
 /** Paper sizes in mm. */
@@ -19,6 +19,8 @@ export type SheetElement =
       family: string;
       fill: string;
       anchor?: "start" | "middle" | "end";
+      /** Squeeze the text to this width (mm) when it would otherwise run into something. */
+      textLength?: number;
       stroke?: string;
       strokeWidth?: number;
       dash?: string;
@@ -49,6 +51,22 @@ type Row = TextRow | { blank: true };
 const UI_FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 const round = (v: number) => Math.round(v * 100) / 100;
 
+/** Split into user-perceived characters, so accents stay with their base letter. */
+const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter() : null;
+function graphemes(text: string): string[] {
+  return segmenter ? Array.from(segmenter.segment(text), (seg) => seg.segment) : [...text];
+}
+
+/** Width in mm of header/footer text at `size` mm; returns a `textLength` only if it overflows. */
+let measureCtx: CanvasRenderingContext2D | null = null;
+function squeezeTo(text: string, size: number, maxWidth: number): number | undefined {
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return undefined;
+  measureCtx.font = `${size * 10}px ${UI_FONT}`;
+  const width = measureCtx.measureText(text).width / 10;
+  return width > maxWidth ? round(Math.max(maxWidth, 1)) : undefined;
+}
+
 /**
  * Rows in sheet order. `fitRow` may split one line of text into several rows that fit the
  * page; any blank practice row goes after the whole group.
@@ -72,7 +90,8 @@ export function buildRows(
       push(lower);
     }
   }
-  for (const line of s.extra.split("\n")) if (line.trim()) push(line.trim());
+  // NFC so a pasted "e + combining accent" becomes one precomposed letter where possible
+  for (const line of s.extra.split("\n")) if (line.trim()) push(line.trim().normalize("NFC"));
   return rows;
 }
 
@@ -97,7 +116,7 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
   const hasModel = s.modelStyle !== "trace";
   const maxRowW = usableW - capH * 0.4;
   const textWidth = (text: string, size = fontSize) =>
-    [...text].reduce((sum, ch) => sum + (getGlyph(family, ch).advance + tracking) * size, 0) -
+    graphemes(text).reduce((sum, ch) => sum + (getGlyph(family, ch).advance + tracking) * size, 0) -
     tracking * size;
   // Wrap text that's wider than the page at spaces; shrink a single word that still won't fit.
   const fitRow = (text: string): TextRow[] => {
@@ -146,8 +165,7 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
   for (let pg = 0; pg < totalPages; pg++) {
     const el: SheetElement[] = [];
 
-    // header
-    el.push({ kind: "text", x: marginX, y: 19, text: s.title, size: 5, family: UI_FONT, fill: "#333" });
+    // header: Name/Date fields on the right, title squeezed into whatever space is left
     let hx = paper.width - marginX;
     const field = (label: string, width: number) => {
       el.push({ kind: "line", x1: hx - width, y1: 19.6, x2: hx, y2: 19.6, stroke: "#999", width: 0.25 });
@@ -165,11 +183,26 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
     };
     if (s.showDate) field("Date:", 34);
     if (s.showName) field("Name:", 52);
+    // the leftmost field's label ends just right of hx, so stop the title a little before it
+    const titleEnd = s.showDate || s.showName ? hx - 4 : paper.width - marginX;
+    el.push({
+      kind: "text",
+      x: marginX,
+      y: 19,
+      text: s.title,
+      size: 5,
+      family: UI_FONT,
+      fill: "#333",
+      textLength: squeezeTo(s.title, 5, titleEnd - marginX),
+    });
     el.push({ kind: "line", x1: marginX, y1: 24, x2: paper.width - marginX, y2: 24, stroke: "#ccc", width: 0.3 });
 
     // footer
     const footY = paper.height - 8;
+    const showPageNum = s.pageNums && totalPages > 1;
     if (s.footer) {
+      // centred, so it may use twice the distance from the centre to the page number
+      const halfRoom = paper.width / 2 - marginX - (showPageNum ? 10 : 0);
       el.push({
         kind: "text",
         x: paper.width / 2,
@@ -179,9 +212,10 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
         family: UI_FONT,
         fill: "#aaa",
         anchor: "middle",
+        textLength: squeezeTo(s.footer, 3, halfRoom * 2),
       });
     }
-    if (s.pageNums && totalPages > 1) {
+    if (showPageNum) {
       el.push({
         kind: "text",
         x: paper.width - marginX,
@@ -208,7 +242,7 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
 
       const scale = row.scale ?? 1;
       const rowFont = fontSize * scale;
-      const chars = [...row.text];
+      const chars = graphemes(row.text);
       const glyphs = chars.map((ch) => getGlyph(family, ch));
       const unitW = textWidth(row.text, rowFont);
       const fit = Math.max(1, Math.floor((maxRowW + unitGap) / (unitW + unitGap)));
@@ -220,10 +254,10 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
         const isModel = k === 0 && rowHasModel;
         const style: ModelStyle | TraceStyle = isModel ? s.modelStyle : s.traceStyle;
         let t = shade;
-        if (s.fade && count > 2 && !isModel) {
+        const traceN = rowHasModel ? count - 1 : count;
+        if (s.fade && traceN >= 2 && !isModel) {
           const traceIdx = rowHasModel ? k - 1 : k;
-          const traceN = rowHasModel ? count - 1 : count;
-          t = shade - (shade - 0.14) * (traceIdx / Math.max(1, traceN - 1)) * 0.85;
+          t = shade - (shade - 0.14) * (traceIdx / (traceN - 1)) * 0.85;
         }
         const color = isModel && style === "solid" ? "#4a4a4a" : style === "darkdash" ? "#555" : gray(t);
         let x = ux;
@@ -273,7 +307,7 @@ interface GlyphDraw {
 function drawGlyph(el: SheetElement[], g: GlyphDraw) {
   const { x, base, fontSize, capH, style, color, lineW } = g;
   if (style === "solid") {
-    el.push({ kind: "text", x: round(x), y: round(base), text: g.ch, size: round(fontSize), family: g.family, fill: color });
+    el.push({ kind: "text", x: round(x), y: round(base), text: g.ch, size: round(fontSize), family: cssString(g.family), fill: color });
     return;
   }
   if (style === "outline") {
@@ -283,7 +317,7 @@ function drawGlyph(el: SheetElement[], g: GlyphDraw) {
       y: round(base),
       text: g.ch,
       size: round(fontSize),
-      family: g.family,
+      family: cssString(g.family),
       fill: "none",
       stroke: color,
       strokeWidth: round(lineW * 0.55),

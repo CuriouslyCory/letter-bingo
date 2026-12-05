@@ -75,18 +75,28 @@ export default function PracticeSheets() {
   const [typed, setTyped] = useState("");
   const [fontFile, setFontFile] = useState<File | null>(null);
   const [family, setFamily] = useState<string | null>(null);
+  // true while the selected font is still resolving; printing waits for it
+  const [fontPending, setFontPending] = useState(true);
+  const [fontFailed, setFontFailed] = useState(false);
   const [fontStatus, setFontStatus] = useState({ message: "Loading font…", error: false });
 
   // Resolve the chosen font to a loaded CSS family. Falls back to Patrick Hand.
   useEffect(() => {
     let cancelled = false;
+    setFontPending(true);
     const run = async () => {
       let fam: string | null = null;
       let message = "";
       let error = false;
       if (s.fontSource === "patrick" || s.fontSource === "annie") {
-        fam = await loadBuiltinFont(s.fontSource);
-        message = `Using ${BUILTIN_FONTS[s.fontSource].label}.`;
+        const label = BUILTIN_FONTS[s.fontSource].label;
+        try {
+          fam = await loadBuiltinFont(s.fontSource);
+          message = `Using ${label}.`;
+        } catch {
+          message = `Couldn’t load ${label}.`;
+          error = true;
+        }
       } else if (s.fontSource === "installed") {
         const name = s.fontName.trim();
         fam = name ? await loadInstalledFont(name) : null;
@@ -109,18 +119,28 @@ export default function PracticeSheets() {
         error = true;
       }
       if (!fam) {
-        fam = await loadBuiltinFont("patrick");
-        message += " Showing Patrick Hand for now.";
+        try {
+          fam = await loadBuiltinFont("patrick");
+          message += " Showing Patrick Hand for now.";
+        } catch {
+          message += " Patrick Hand couldn’t load either. Check your connection and reload the page.";
+          error = true;
+        }
       }
       if (!cancelled) {
-        setFamily(fam);
+        if (fam) setFamily(fam);
+        setFontFailed(!fam);
         setFontStatus({ message, error });
+        setFontPending(false);
       }
     };
     const timer = setTimeout(
       () =>
         void run().catch(() => {
-          if (!cancelled) setFontStatus({ message: "The font failed to load.", error: true });
+          if (cancelled) return;
+          setFontFailed(true);
+          setFontStatus({ message: "The font failed to load. Reload the page to try again.", error: true });
+          setFontPending(false);
         }),
       s.fontSource === "installed" ? 400 : 0, // wait for typing to pause
     );
@@ -212,7 +232,7 @@ export default function PracticeSheets() {
                 value={typed}
                 onChange={(e) => {
                   setTyped(e.target.value);
-                  if (e.target.value.trim()) update({ letters: sortLetters(e.target.value) });
+                  update({ letters: sortLetters(e.target.value) });
                 }}
               />
             </Field>
@@ -416,7 +436,7 @@ export default function PracticeSheets() {
           </Section>
 
           <div className="border-t border-border pt-3">
-            <Button className="w-full" onClick={() => window.print()} disabled={!layout}>
+            <Button className="w-full" onClick={() => window.print()} disabled={!layout || fontPending}>
               Print / Save as PDF
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">
@@ -428,7 +448,9 @@ export default function PracticeSheets() {
         <section className="min-w-0 flex-1">
           <p className="mb-3 text-center text-sm text-muted-foreground print:hidden">
             {!layout
-              ? "Loading font…"
+              ? fontFailed
+                ? "Couldn’t load a font. Reload the page to try again."
+                : "Loading font…"
               : layout.lineCount === 0
                 ? "Pick some letters or add a word to get started."
                 : `${layout.lineCount} line${layout.lineCount === 1 ? "" : "s"} · ${layout.pages.length} page${layout.pages.length === 1 ? "" : "s"} · ${layout.rowsPerPage} rows per page`}

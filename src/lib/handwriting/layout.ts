@@ -39,15 +39,27 @@ export interface SheetLayout {
   rowsPerPage: number;
 }
 
-type Row = { text: string } | { blank: true };
+/**
+ * `scale` < 1 shrinks a row whose single word is still too wide for the page.
+ * `role` splits a long row into an example-only row followed by a tracing-only row.
+ */
+type TextRow = { text: string; scale?: number; role?: "model" | "trace" };
+type Row = TextRow | { blank: true };
 
 const UI_FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 const round = (v: number) => Math.round(v * 100) / 100;
 
-export function buildRows(s: SheetSettings): Row[] {
+/**
+ * Rows in sheet order. `fitRow` may split one line of text into several rows that fit the
+ * page; any blank practice row goes after the whole group.
+ */
+export function buildRows(
+  s: SheetSettings,
+  fitRow: (text: string) => TextRow[] = (text) => [{ text }],
+): Row[] {
   const rows: Row[] = [];
   const push = (text: string) => {
-    rows.push({ text });
+    rows.push(...fitRow(text));
     if (s.blankRow) rows.push({ blank: true });
   };
   for (const upper of s.letters) {
@@ -80,7 +92,36 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
   const bottom = paper.height - 16;
   const usableW = paper.width - marginX * 2;
   const rowsPerPage = Math.max(1, Math.floor((bottom - top) / pitch));
-  const rows = buildRows(s);
+  const tracking = 0.04; // em, added between letters
+  const unitGap = capH;
+  const hasModel = s.modelStyle !== "trace";
+  const maxRowW = usableW - capH * 0.4;
+  const textWidth = (text: string, size = fontSize) =>
+    [...text].reduce((sum, ch) => sum + (getGlyph(family, ch).advance + tracking) * size, 0) -
+    tracking * size;
+  // Wrap text that's wider than the page at spaces; shrink a single word that still won't fit.
+  const fitRow = (text: string): TextRow[] => {
+    const lines: string[] = [];
+    let line = "";
+    for (const word of text.split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (!line || textWidth(next) <= maxRowW) line = next;
+      else {
+        lines.push(line);
+        line = word;
+      }
+    }
+    if (line) lines.push(line);
+    return lines.flatMap((t): TextRow[] => {
+      const w = textWidth(t);
+      const row: TextRow = w > maxRowW ? { text: t, scale: maxRowW / w } : { text: t };
+      // only one copy fits: give the example its own row, with a tracing copy underneath
+      return hasModel && w * 2 + unitGap > maxRowW
+        ? [{ ...row, role: "model" }, { ...row, role: "trace" }]
+        : [row];
+    });
+  };
+  const rows = buildRows(s, fitRow);
 
   const shade = s.shade / 100;
   const gray = (t: number) => {
@@ -88,12 +129,20 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
     return `rgb(${v},${v},${v})`;
   };
   const lineW = capH * 0.036;
-  const unitGap = capH;
-  const tracking = 0.04; // em, added between letters
-  const hasModel = s.modelStyle !== "trace";
 
   const pages: SheetPageLayout[] = [];
-  const totalPages = Math.max(1, Math.ceil(rows.length / rowsPerPage));
+  // Paginate, keeping an example row on the same page as the tracing row under it.
+  const pageRows: Row[][] = [[]];
+  for (const row of rows) {
+    let current = pageRows[pageRows.length - 1]!;
+    const needed = "role" in row && row.role === "model" ? 2 : 1;
+    if (current.length > 0 && current.length + needed > rowsPerPage) {
+      current = [];
+      pageRows.push(current);
+    }
+    current.push(row);
+  }
+  const totalPages = pageRows.length;
   for (let pg = 0; pg < totalPages; pg++) {
     const el: SheetElement[] = [];
 
@@ -145,7 +194,7 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
       });
     }
 
-    rows.slice(pg * rowsPerPage, (pg + 1) * rowsPerPage).forEach((row, r) => {
+    pageRows[pg]!.forEach((row, r) => {
       const base = top + r * pitch + headroom + capH;
       const x1 = marginX;
       const x2 = paper.width - marginX;
@@ -157,28 +206,42 @@ export function layoutSheet(s: SheetSettings, family: string): SheetLayout {
       guide(base + descLine, "#d3d6da", 0.25, "1.2 0.9"); // descender line
       if (!("text" in row)) return;
 
+      const scale = row.scale ?? 1;
+      const rowFont = fontSize * scale;
       const chars = [...row.text];
       const glyphs = chars.map((ch) => getGlyph(family, ch));
-      const unitW = glyphs.reduce((sum, g) => sum + (g.advance + tracking) * fontSize, 0) - tracking * fontSize;
-      const fit = Math.max(1, Math.floor((usableW - capH * 0.4 + unitGap) / (unitW + unitGap)));
-      const count = s.reps > 0 ? Math.min(s.reps, fit) : fit;
+      const unitW = textWidth(row.text, rowFont);
+      const fit = Math.max(1, Math.floor((maxRowW + unitGap) / (unitW + unitGap)));
+      const rowHasModel = hasModel && row.role !== "trace";
+      const count = row.role === "model" ? 1 : s.reps > 0 ? Math.min(s.reps, fit) : fit;
 
       let ux = marginX + capH * 0.2;
       for (let k = 0; k < count; k++) {
-        const isModel = k === 0 && hasModel;
+        const isModel = k === 0 && rowHasModel;
         const style: ModelStyle | TraceStyle = isModel ? s.modelStyle : s.traceStyle;
         let t = shade;
         if (s.fade && count > 2 && !isModel) {
-          const traceIdx = hasModel ? k - 1 : k;
-          const traceN = hasModel ? count - 1 : count;
+          const traceIdx = rowHasModel ? k - 1 : k;
+          const traceN = rowHasModel ? count - 1 : count;
           t = shade - (shade - 0.14) * (traceIdx / Math.max(1, traceN - 1)) * 0.85;
         }
         const color = isModel && style === "solid" ? "#4a4a4a" : style === "darkdash" ? "#555" : gray(t);
         let x = ux;
         chars.forEach((ch, ci) => {
           const g = glyphs[ci]!;
-          drawGlyph(el, { ch, glyph: g, x, base, fontSize, capH, style, color, lineW, family });
-          x += (g.advance + tracking) * fontSize;
+          drawGlyph(el, {
+            ch,
+            glyph: g,
+            x,
+            base,
+            fontSize: rowFont,
+            capH: capH * scale,
+            style,
+            color,
+            lineW,
+            family,
+          });
+          x += (g.advance + tracking) * rowFont;
         });
         ux += unitW + unitGap;
       }

@@ -54,7 +54,14 @@ const round = (v: number) => Math.round(v * 100) / 100;
 /** Split into user-perceived characters, so accents stay with their base letter. */
 const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter() : null;
 function graphemes(text: string): string[] {
-  return segmenter ? Array.from(segmenter.segment(text), (seg) => seg.segment) : [...text];
+  if (segmenter) return Array.from(segmenter.segment(text), (seg) => seg.segment);
+  // fallback for browsers without Intl.Segmenter: attach combining marks to the previous character
+  const out: string[] = [];
+  for (const ch of text) {
+    if (out.length && /\p{M}/u.test(ch)) out[out.length - 1] += ch;
+    else out.push(ch);
+  }
+  return out;
 }
 
 /** Width in mm of header/footer text at `size` mm; returns a `textLength` only if it overflows. */

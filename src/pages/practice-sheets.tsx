@@ -75,15 +75,24 @@ export default function PracticeSheets() {
   const [typed, setTyped] = useState("");
   const [fontFile, setFontFile] = useState<File | null>(null);
   const [family, setFamily] = useState<string | null>(null);
-  // true while the selected font is still resolving; printing waits for it
-  const [fontPending, setFontPending] = useState(true);
+  // The font selection the current `family` was resolved for. While it differs from the
+  // live selection (including the first render after a change), printing waits.
+  const [resolvedFor, setResolvedFor] = useState<{
+    source: FontSource;
+    name: string;
+    file: File | null;
+  } | null>(null);
   const [fontFailed, setFontFailed] = useState(false);
+  const fontPending =
+    resolvedFor?.source !== s.fontSource ||
+    resolvedFor.name !== s.fontName ||
+    resolvedFor.file !== fontFile;
   const [fontStatus, setFontStatus] = useState({ message: "Loading font…", error: false });
 
   // Resolve the chosen font to a loaded CSS family. Falls back to Patrick Hand.
   useEffect(() => {
     let cancelled = false;
-    setFontPending(true);
+    const request = { source: s.fontSource, name: s.fontName, file: fontFile };
     const run = async () => {
       let fam: string | null = null;
       let message = "";
@@ -131,7 +140,7 @@ export default function PracticeSheets() {
         if (fam) setFamily(fam);
         setFontFailed(!fam);
         setFontStatus({ message, error });
-        setFontPending(false);
+        setResolvedFor(request);
       }
     };
     const timer = setTimeout(
@@ -140,7 +149,7 @@ export default function PracticeSheets() {
           if (cancelled) return;
           setFontFailed(true);
           setFontStatus({ message: "The font failed to load. Reload the page to try again.", error: true });
-          setFontPending(false);
+          setResolvedFor(request);
         }),
       s.fontSource === "installed" ? 400 : 0, // wait for typing to pause
     );
@@ -436,7 +445,7 @@ export default function PracticeSheets() {
           </Section>
 
           <div className="border-t border-border pt-3">
-            <Button className="w-full" onClick={() => window.print()} disabled={!layout || fontPending}>
+            <Button className="w-full" onClick={() => window.print()} disabled={!layout || fontPending || fontFailed}>
               Print / Save as PDF
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">

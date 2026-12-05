@@ -455,14 +455,21 @@ export default function PracticeSheets() {
         </aside>
 
         <section className="min-w-0 flex-1">
-          <p className="mb-3 text-center text-sm text-muted-foreground print:hidden">
-            {!layout
-              ? fontFailed
-                ? "Couldn’t load a font. Reload the page to try again."
-                : "Loading font…"
-              : layout.lineCount === 0
-                ? "Pick some letters or add a word to get started."
-                : `${layout.lineCount} line${layout.lineCount === 1 ? "" : "s"} · ${layout.pages.length} page${layout.pages.length === 1 ? "" : "s"} · ${layout.rowsPerPage} rows per page`}
+          <p
+            className={cn(
+              "mb-3 text-center text-sm print:hidden",
+              fontFailed ? "text-red-800" : "text-muted-foreground",
+            )}
+          >
+            {fontFailed
+              ? layout
+                ? "Couldn’t load the selected font, so printing is off. The preview shows the last font that loaded. Reload the page to try again."
+                : "Couldn’t load a font. Reload the page to try again."
+              : !layout
+                ? "Loading font…"
+                : layout.lineCount === 0
+                  ? "Pick some letters or add a word to get started."
+                  : `${layout.lineCount} line${layout.lineCount === 1 ? "" : "s"} · ${layout.pages.length} page${layout.pages.length === 1 ? "" : "s"} · ${layout.rowsPerPage} rows per page`}
           </p>
           <div className="flex flex-col items-center gap-6 print:block">
             {layout?.pages.map((page, i) => <SheetPage key={i} page={page} />)}

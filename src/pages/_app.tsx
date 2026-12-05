@@ -24,6 +24,9 @@ const MyApp: AppType = ({ Component, pageProps }) => {
               <Link href="/letter-caller">Letter Caller</Link>
             </li>
             <li>
+              <Link href="/practice-sheets">Practice Sheets</Link>
+            </li>
+            <li>
               <Link href="/settings">Settings</Link>
             </li>
           </ul>
